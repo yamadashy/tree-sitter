@@ -271,6 +271,35 @@ fn test_utf16_decodes_surrogate_pairs() {
 }
 
 #[test]
+fn test_parsing_utf16_with_columns_newlines_and_surrogate_pairs() {
+    let mut parser = Parser::new();
+    parser
+        .set_language(&get_test_fixture_language("uses_current_column"))
+        .unwrap();
+
+    // The scanner needs the column after `do `, and the error shows how the emoji was decoded.
+    let source = "do a\n   e\nf + 😀g\n".encode_utf16().collect::<Vec<_>>();
+    let le = source.iter().map(|unit| unit.to_le()).collect::<Vec<_>>();
+    let be = source.iter().map(|unit| unit.to_be()).collect::<Vec<_>>();
+
+    for tree in [
+        parser.parse_utf16_le(le, None).unwrap(),
+        parser.parse_utf16_be(be, None).unwrap(),
+    ] {
+        let root = tree.root_node();
+        assert_eq!(
+            root.to_sexp(),
+            concat!(
+                "(block ",
+                "(do_expression (block (identifier) (identifier))) ",
+                "(binary_expression (identifier) (ERROR (UNEXPECTED 128512)) (identifier)))"
+            )
+        );
+        assert_eq!(root.child(1).unwrap().start_position(), Point::new(2, 0));
+    }
+}
+
+#[test]
 fn test_utf16_decode_does_not_read_oob() {
     // Test for a buffer over-read in ts_decode_utf16_le/be when a lead surrogate
     // is the last code unit in a chunk. The test grammar's external scanner

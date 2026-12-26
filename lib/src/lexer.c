@@ -86,7 +86,8 @@ static void ts_lexer__clear_chunk(Lexer *self) {
 static void ts_lexer__update_fast_advance_limit(Lexer *self) {
   if (
     self->chunk &&
-    self->input.encoding == TSInputEncodingUTF8 &&
+    (self->input.encoding == TSInputEncodingUTF8 ||
+     self->input.encoding == TSInputEncodingUTF16LE) &&
     self->current_included_range_index < self->included_range_count
   ) {
     uint32_t range_end = self->included_ranges[self->current_included_range_index].end_byte;
@@ -303,6 +304,32 @@ static void ts_lexer__advance(TSLexer *_self, bool skip) {
   ts_lexer__do_advance(self, skip);
 }
 
+/// `ts_lexer__advance` for UTF-16LE. Its fast path takes every character but surrogate pairs.
+static void ts_lexer__advance_utf16_le(TSLexer *_self, bool skip) {
+  Lexer *self = (Lexer *)_self;
+  if (!self->chunk) return;
+
+  const uint32_t next_position = self->current_position.bytes + 2;
+  if (
+    self->lookahead_size == 2 &&
+    self->data.lookahead != '\n' &&
+    next_position + 1 < self->fast_advance_limit
+  ) {
+    const uint8_t *next = (const uint8_t *)&self->chunk[next_position - self->chunk_start];
+    uint16_t next_code_unit = (uint16_t)(next[0] | (next[1] << 8));
+    if (!U16_IS_LEAD(next_code_unit)) {
+      ts_lexer__increment_column_data(self);
+      self->current_position.bytes += 2;
+      self->current_position.extent.column += 2;
+      if (skip) self->token_start_position = self->current_position;
+      self->data.lookahead = next_code_unit;
+      return;
+    }
+  }
+
+  ts_lexer__do_advance(self, skip);
+}
+
 /// `ts_lexer__advance`, logging each character first.
 static void ts_lexer__advance_logged(TSLexer *_self, bool skip) {
   Lexer *self = (Lexer *)_self;
@@ -432,13 +459,20 @@ void ts_lexer_delete(Lexer *self) {
   ts_free(self->excluded_before);
 }
 
+static void ts_lexer__update_advance(Lexer *self) {
+  self->data.advance =
+    self->logger.log                               ? ts_lexer__advance_logged   :
+    self->input.encoding == TSInputEncodingUTF16LE ? ts_lexer__advance_utf16_le : ts_lexer__advance;
+}
+
 void ts_lexer_set_logger(Lexer *self, TSLogger logger) {
   self->logger = logger;
-  self->data.advance = logger.log ? ts_lexer__advance_logged : ts_lexer__advance;
+  ts_lexer__update_advance(self);
 }
 
 void ts_lexer_set_input(Lexer *self, TSInput input) {
   self->input = input;
+  ts_lexer__update_advance(self);
   ts_lexer__clear_chunk(self);
   ts_lexer__invalidate_column_data(self);
   ts_lexer_goto(self, self->current_position);
