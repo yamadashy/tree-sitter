@@ -358,6 +358,34 @@ fn test_utf16_decode_does_not_read_oob() {
 }
 
 #[test]
+fn test_parsing_utf16_at_the_maximum_position_does_not_read_oob() {
+    let mut parser = Parser::new();
+    parser.set_language(&get_language("json")).unwrap();
+
+    let start_byte = u32::MAX as usize - 2;
+    parser
+        .set_included_ranges(&[Range {
+            start_byte,
+            end_byte: u32::MAX as usize,
+            start_point: Point::new(0, 0),
+            end_point: Point::new(0, 2),
+        }])
+        .unwrap();
+
+    // The callback only returns the first code unit, once. The others would extend the number.
+    let buf = ['1', '2', '3', '@'].map(|c| (c as u16).to_le());
+    let mut chunks = [&buf[..1]].into_iter();
+    let mut callback = |_offset: usize, _position: Point| chunks.next().unwrap_or_default();
+    let tree = parser
+        .parse_utf16_le_with_options(&mut callback, None, None)
+        .unwrap();
+
+    let root = tree.root_node();
+    assert_eq!(root.to_sexp(), "(document (number))");
+    assert_eq!(root.byte_range(), start_byte..u32::MAX as usize);
+}
+
+#[test]
 fn test_parsing_with_callback_returning_owned_strings() {
     let mut parser = Parser::new();
     parser.set_language(&get_language("rust")).unwrap();

@@ -309,13 +309,16 @@ static void ts_lexer__advance_utf16_le(TSLexer *_self, bool skip) {
   Lexer *self = (Lexer *)_self;
   if (!self->chunk) return;
 
-  const uint32_t next_position = self->current_position.bytes + 2;
+  // Both this code unit and the next one must end within the limit. Subtract from the limit, since
+  // adding to a position close to `UINT32_MAX` would overflow.
+  const uint32_t position = self->current_position.bytes;
   if (
     self->lookahead_size == 2 &&
     self->data.lookahead != '\n' &&
-    next_position + 1 < self->fast_advance_limit
+    position < self->fast_advance_limit &&
+    self->fast_advance_limit - position >= 4
   ) {
-    const uint8_t *next = (const uint8_t *)&self->chunk[next_position - self->chunk_start];
+    const uint8_t *next = (const uint8_t *)&self->chunk[position - self->chunk_start + 2];
     uint16_t next_code_unit = (uint16_t)(next[0] | (next[1] << 8));
     if (!U16_IS_LEAD(next_code_unit)) {
       ts_lexer__increment_column_data(self);
